@@ -1,7 +1,7 @@
 // Minhas Finanças (versão família) – guarda o app no aparelho para abrir sem internet.
 // Ao publicar uma versão nova do index.html, aumente o número abaixo.
 const PREFIX = 'mff-';
-const CACHE = PREFIX + 'v1';
+const CACHE = PREFIX + 'v2';
 const FILES = ['./', './index.html', './manifest.json',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 

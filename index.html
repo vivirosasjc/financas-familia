@@ -156,6 +156,8 @@
   .okline{color:var(--ok);font-weight:600} .pline{display:flex;gap:8px;align-items:center;margin-bottom:8px} .pline i{width:12px;height:12px;border-radius:50%;flex:none}
   .pline input{flex:1;min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
   .pline button{border:0;background:none;color:var(--danger);font-size:1.1rem;cursor:pointer}
+  .calc{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:4px 0 12px;font-size:.88rem;line-height:1.55} .calc .neg{color:var(--danger)}
+  #mode{display:flex;gap:8px} #mode button{flex:1;font-weight:600} #mode button.on{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-dark)}
 </style>
 <style id="pstyle"></style>
 </head>
@@ -471,10 +473,14 @@ const num = s => { if(typeof s==='number') return s; s=String(s||'').trim().repl
 const fmtIn = v => v ? String(v).replace('.',',') : '';
 const pname = id => db.people[id]||id;
 const nowStamp = () => { const d=new Date(); return mkey(d)+'-'+String(d.getDate()).padStart(2,'0')+'T'+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0'); };
-const fmtStamp = v => (typeof v==='string' && v.includes('T')) ? dlabel(v.slice(0,10)).slice(0,5)+' às '+v.slice(11,16) : '';
-const paidLine = v => v ? `<div class="sub" style="color:var(--ok)">✓ pago${fmtStamp(v)?' em '+fmtStamp(v):''}</div>` : '';
+const cpAt = v => v && typeof v==='object' ? v.at : v;
+const cpObj = v => v && typeof v==='object' ? v : null;
+const fmtStamp = v => (v=cpAt(v), typeof v==='string' && v.includes('T')) ? dlabel(v.slice(0,10)).slice(0,5)+' às '+v.slice(11,16) : '';
+const paidLine = v => v ? `<div class="sub" style="color:var(--ok)">✓ ${esc(cpDesc(v))}</div>` : '';
 const cpKey = (k,card,who) => k+'|'+card+'|'+who;
 const cardIsPaid = (k,card,who) => !!(db.cardPaid&&db.cardPaid[cpKey(k,card,who)]);
+const fatValue = (D,card,who) => Math.round(purchasesIn(D).filter(p=>p.card===card&&p.owner===who).reduce((a,p)=>a+p.inst,0)*100)/100;
+const cpPaidValue = (D,card,who,fat) => { const o=cpObj(db.cardPaid&&db.cardPaid[cpKey(D,card,who)]); return o&&o.amount!=null ? o.amount : fat; };
 function toast(t){ const el=document.createElement('div'); el.className='toast'; el.textContent=t; document.body.appendChild(el); setTimeout(()=>el.remove(),2200); }
 
 /* ---------- Cálculos do mês ---------- */
@@ -490,9 +496,11 @@ function summary(k){
   const addCat=(c,who,v)=>{ s.cats[c]=s.cats[c]||zeroP(); s.cats[c][who]=(s.cats[c][who]||0)+v; };
   fixedIn(k).forEach(f=>{ const fv=fixedValue(f,k); P(f.payer).fix+=fv; addCat(f.cat,f.payer,fv); if(!(f.paid&&f.paid[k])) P(f.payer).open+=fv; });
   variableIn(k).forEach(v=>{ P(v.payer).var+=v.value; addCat(v.cat,v.payer,v.value); if(!v.paid) P(v.payer).open+=v.value; });
-  purchasesIn(k).forEach(p=>{ P(p.owner).card+=p.inst; addCat(p.cat,p.owner,p.inst);
+  purchasesIn(k).forEach(p=>{ P(p.owner).card+=p.inst; if(!p.roll) addCat(p.cat,p.owner,p.inst);
     s.cards[p.card]=s.cards[p.card]||zeroP(); s.cards[p.card][p.owner]=(s.cards[p.card][p.owner]||0)+p.inst; });
   Object.entries(s.cards).forEach(([c,v])=>Object.keys(v).forEach(w=>{ if(v[w]>0 && !cardIsPaid(k,c,w)) P(w).open+=v[w]; }));
+  Object.entries(s.cards).forEach(([c,v])=>Object.keys(v).forEach(w=>{ const o=cpObj(db.cardPaid&&db.cardPaid[cpKey(k,c,w)]); if(!o) return;
+    if(o.amount!=null){ const dl=o.amount-v[w]; P(w).card+=dl; v[w]+=dl; } if(o.juros>0) addCat('Juros e encargos',w,o.juros); }));
   return s;
 }
 
@@ -562,7 +570,7 @@ function obligations(M){
       if(r&&r.payMonth===M) out.push({kind:'var',who:v.payer,o:v,D,due,value:v.value,paid:v.paid,pd:r.pd,date:r.date,desc:v.desc}); });
     const fat={}; purchasesIn(D).forEach(p=>{ const k=p.card+'|'+p.owner; (fat[k]=fat[k]||{card:p.card,who:p.owner,value:0,n:0}); fat[k].value+=p.inst; fat[k].n++; });
     Object.values(fat).forEach(x=>{ const due=dueCard(x.card,D), ci=db.cardInfo[x.card]||{}, r=resolvePay(x.who,ci.pay&&ci.pay[x.who],due);
-      if(r&&r.payMonth===M) out.push({kind:'card',who:x.who,card:x.card,D,due,value:Math.round(x.value*100)/100,n:x.n,paid:db.cardPaid[cpKey(D,x.card,x.who)],pd:r.pd,date:r.date,desc:'Fatura '+x.card}); });
+      if(r&&r.payMonth===M) out.push({kind:'card',who:x.who,card:x.card,D,due,fat:Math.round(x.value*100)/100,value:cpPaidValue(D,x.card,x.who,Math.round(x.value*100)/100),n:x.n,paid:db.cardPaid[cpKey(D,x.card,x.who)],pd:r.pd,date:r.date,desc:'Fatura '+x.card}); });
   });
   return out;
 }
@@ -730,7 +738,7 @@ function bankOpts(cur, label){
   if(!banksOf().length) return `<option value="">Cadastre seus bancos em Ajustes</option>`;
   return `<option value="">${label||'— não informar —'}</option>`+banksOf().map(b=>`<option value="${b.id}" ${b.id===cur?'selected':''}>${esc(b.name)}${b.who&&b.who!=='p1'?' ('+esc(pname(b.who))+')':''}</option>`).join('');
 }
-const stampOf = (v, fallback) => (typeof v==='string' && v.includes('T')) ? v : fallback+'T12:00';
+const stampOf = (v, fallback) => (v=cpAt(v), typeof v==='string' && v.includes('T')) ? v : fallback+'T12:00';
 const nowDT = () => nowStamp();
 function monthsBetween(a,b){ const out=[]; let k=a; let g=0; while(mdiff(k,b)>=0 && g++<240){ out.push(k); k=madd(k,1); } return out; }
 // Movimentos já acontecidos (pagos/recebidos) de um banco, com data e hora, entre dois instantes
@@ -741,7 +749,7 @@ function bankMoves(id, fromDT, toDT){
     if(f.bank===id) add(at,-v,f.desc,f.cat,'fix'); if(f.toBank===id) add(at,v,f.desc,'Transferência','in'); }); });
   db.variable.forEach(v=>{ if(v.bank===id && v.paid) add(stampOf(v.paid,dueVar(v)),-v.value,v.desc,v.cat,'var'); });
   Object.entries(db.cardPaid||{}).forEach(([k,st])=>{ if(!st) return; const [D,...rest]=k.split('|'), who=rest.pop(), card=rest.join('|'), ci=db.cardInfo[card]||{};
-    if(ci.bank!==id) return; const val=purchasesIn(D).filter(p=>p.card===card&&p.owner===who).reduce((a,p)=>a+p.inst,0);
+    const o=cpObj(st); if(((o&&o.bank)||ci.bank)!==id) return; const val=cpPaidValue(D,card,who,fatValue(D,card,who));
     add(stampOf(st,dueCard(card,D)),-val,'Fatura '+card+(who!=='p1'?' ('+pname(who)+')':''),'Cartão','card'); });
   PIDS().forEach(w=>paysOf(w).forEach(pay=>{ if(pay.bank!==id) return; ms.forEach(k=>add(payDate(pay,k)+'T00:00',payAmount(k,w,pay),'Salário '+payLabel(pay).toLowerCase()+(w!=='p1'?' ('+pname(w)+')':''),'Salário','in')); }));
   ms.forEach(k=>{ occurIn(db.receitas,k,r=>r.bank===id).forEach(x=>add(x.date+'T00:00',x.r.value,x.r.desc,x.r.cat,'in'));
@@ -1078,7 +1086,7 @@ function faturaHTML(c,v){
     ${Object.keys(v).filter(w=>v[w]>0).map(w=>{const on=cardIsPaid(month,c,w);return `
       <div class="item" style="padding:8px 0;border:0" data-cpay="${esc(c)}|${w}">
         <button class="check ${on?'on':''}" aria-label="Marcar parte de ${esc(pname(w))} como paga">${on?'✓':''}</button>
-        <div class="main"><span class="chip ${w}">${esc(pname(w))}</span><span class="muted">${on?('pago'+(fmtStamp(db.cardPaid[cpKey(month,c,w)])?' em '+fmtStamp(db.cardPaid[cpKey(month,c,w)]):'')):'a pagar'}</span></div>
+        <div class="main"><span class="chip ${w}">${esc(pname(w))}</span><span class="muted" ${on?'style="color:var(--ok)"':''}>${on?esc(cpDesc(db.cardPaid[cpKey(month,c,w)])):'a pagar · toque para registrar o pagamento'}</span></div>
         <div class="val">${brl(v[w])}</div></div>`}).join('')}</div>`;
 }
 function segHTML(opts,cur,attr){ return `<div class="seg">${opts.map(([v,l])=>`<button data-${attr}="${esc(v)}" class="${v===cur?'on':''}">${esc(l)}</button>`).join('')}</div>`; }
@@ -1089,7 +1097,7 @@ function dueItems(M){
   fixedIn(M).forEach(f=>out.push({kind:'fix',o:f,who:f.payer,D:M,due:dueFixed(f,M),value:fixedValue(f,M),paid:f.paid&&f.paid[M],desc:f.desc}));
   db.variable.forEach(v=>{ const due=dueVar(v); if(due&&due.slice(0,7)===M) out.push({kind:'var',o:v,who:v.payer,D:M,due,value:v.value,paid:v.paid,desc:v.desc}); });
   const fat={}; purchasesIn(M).forEach(p=>{ const k=p.card+'|'+p.owner; (fat[k]=fat[k]||{card:p.card,who:p.owner,value:0,n:0}); fat[k].value+=p.inst; fat[k].n++; });
-  Object.values(fat).forEach(x=>out.push({kind:'card',card:x.card,who:x.who,D:M,due:dueCard(x.card,M),value:Math.round(x.value*100)/100,n:x.n,paid:db.cardPaid[cpKey(M,x.card,x.who)],desc:'Fatura '+x.card}));
+  Object.values(fat).forEach(x=>out.push({kind:'card',card:x.card,who:x.who,D:M,due:dueCard(x.card,M),fat:Math.round(x.value*100)/100,value:cpPaidValue(M,x.card,x.who,Math.round(x.value*100)/100),n:x.n,paid:db.cardPaid[cpKey(M,x.card,x.who)],desc:'Fatura '+x.card}));
   return out.sort((a,b)=>a.due.localeCompare(b.due)||a.desc.localeCompare(b.desc));
 }
 let cView='list', calSel=null;
@@ -1579,6 +1587,92 @@ function formCartao(name){
   });
 }
 
+
+/* ---------- Pagamento de fatura: valor pago, juros, mínimo e parcelamento ---------- */
+function cpDesc(v){ const o=cpObj(v), st=cpAt(v), at=fmtStamp(st);
+  if(!o) return 'pago'+(at?' em '+at:'');
+  let t = o.mode==='parcelado' ? `parcelada em ${o.n}× ${brl(o.inst)}${o.amount?' + entrada '+brl(o.amount):''}`
+        : o.mode==='parcial' ? `pago ${brl(o.amount)} · restante ${brl(o.rest)} na fatura de ${mlabel(o.first).toLowerCase()}`
+        : `pago ${brl(o.amount)}`;
+  if(at) t+=' em '+at;
+  if(o.juros>0.004) t+=' · '+brl(o.juros)+' de juros';
+  const late = o.due && st ? Math.round((new Date(st.slice(0,10)+'T12:00')-new Date(o.due+'T12:00'))/864e5) : 0;
+  if(late>0) t+=` · ${late} dia${late>1?'s':''} de atraso`;
+  return t; }
+function payFatura(D,card,who){
+  db.cardPaid=db.cardPaid||{};
+  const k=cpKey(D,card,who), cur=db.cardPaid[k], fat=fatValue(D,card,who), due=dueCard(card,D), ci=db.cardInfo[card]||{};
+  const head=`<h3>Fatura ${esc(card)} · ${esc(mlabel(D).toLowerCase())}</h3>
+    ${PIDS().length>1?`<p style="margin:-4px 0 10px"><span class="chip ${who}">${esc(pname(who))}</span></p>`:''}
+    <div class="sumline"><span>Valor da fatura</span><b>${brl(fat)}</b></div>
+    <div class="sumline"><span>Vencimento</span><span>${dlabel(due)}</span></div>`;
+  if(cur){ const o=cpObj(cur);
+    openSheet(`${head}<p class="okline" style="margin:12px 0">✓ ${esc(cpDesc(cur))}</p>
+      <p class="hint">Para corrigir, desfaça o pagamento e registre de novo.${o&&o.pid?' O restante/parcelamento lançado no cartão também será removido.':''}</p>
+      <div class="actions"><button class="btn" id="cancel">Fechar</button><button class="btn danger" id="undo">Desfazer pagamento</button></div>`,
+    (ov,close)=>{ ov.querySelector('#cancel').onclick=close;
+      ov.querySelector('#undo').onclick=()=>{ if(o&&o.pid){ const i=db.purchases.findIndex(p=>p.id===o.pid); if(i>=0) db.purchases.splice(i,1); delItem('purchases',o.pid); }
+        delete db.cardPaid[k]; setCardPaid(k,null); close(); render(); toast('Pagamento desfeito'); }; });
+    return; }
+  const nowL=nowStamp().slice(0,16), next=madd(D,1);
+  openSheet(`${head}
+    <label class="f" style="margin-top:12px">Como você pagou?</label>
+    <div class="pick" data-pick="mode" id="mode" style="flex-wrap:wrap">
+      <button data-v="total" class="on">Paguei tudo</button><button data-v="parcial">Mínimo / parte</button><button data-v="parcelado">Parcelei</button></div>
+    <div id="mTotal"><label class="f">Valor pago (R$)<input id="amt" inputmode="decimal" value="${fmtIn(fat)}"></label>
+      <p class="hint">Pagou com atraso e veio com juros e multa? Digite o valor que realmente pagou: o app calcula quanto foi pago a mais.</p></div>
+    <div id="mParcial" hidden><label class="f">Valor pago agora (R$)<input id="pamt" inputmode="decimal" placeholder="Ex.: valor mínimo"></label>
+      <label class="f">Vai para a fatura de<input id="pfirst" type="month" value="${next}"></label>
+      <label class="f">Valor que vai para a próxima fatura (opcional)<input id="prest" inputmode="decimal" placeholder="Igual ao que faltou pagar"></label>
+      <p class="hint">Se o cartão já informou o valor com juros, coloque aqui. Se não, deixe vazio: quando pagar a próxima fatura, informe o valor pago e o app calcula os juros.</p></div>
+    <div id="mParc" hidden><div class="f2"><label class="f">Entrada paga agora (R$)<input id="eamt" inputmode="decimal" placeholder="0,00"></label>
+      <label class="f">Nº de parcelas<input id="pn" type="number" min="1" max="48" inputmode="numeric" placeholder="Ex.: 6"></label></div>
+      <div class="f2"><label class="f">Valor de cada parcela (R$)<input id="pinst" inputmode="decimal"></label>
+      <label class="f">1ª parcela na fatura de<input id="pfirst2" type="month" value="${next}"></label></div>
+      <p class="hint">As parcelas entram nas próximas faturas deste cartão, no nome de ${esc(pname(who))}.</p></div>
+    <label class="f">Pago em (data e hora)<input id="at" type="datetime-local" value="${nowL}"></label>
+    <label class="f">Pago pelo banco<select id="pbank">${bankOpts(ci.bank)}</select></label>
+    <div class="box calc" id="calc"></div>
+    <div class="actions"><button class="btn" id="cancel">Cancelar</button><button class="btn primary" id="ok">Salvar</button></div>`,
+  (ov,close)=>{
+    const $=id=>ov.querySelector('#'+id), mode=()=>$('mode').dataset.val||'total';
+    const calc=()=>{ const m=mode(), at=$('at').value||nowL, late=Math.round((new Date(at.slice(0,10)+'T12:00')-new Date(due+'T12:00'))/864e5);
+      $('mTotal').hidden=m!=='total'; $('mParcial').hidden=m!=='parcial'; $('mParc').hidden=m!=='parcelado';
+      let r={ok:true,lines:[]};
+      if(m==='total'){ const a=num($('amt').value), d=Math.round((a-fat)*100)/100; r.amount=a; r.juros=Math.max(0,d);
+        if(!a) r.ok=false;
+        else if(d>0) r.lines.push(`Pago a mais (juros e multa): <b class="neg">${brl(d)}</b>`);
+        else if(d<0) { r.lines.push(`O valor é ${brl(-d)} menor que a fatura. Se pagou só uma parte, use <b>Mínimo / parte</b>.`); }
+        else r.lines.push('Fatura paga no valor certo.'); }
+      if(m==='parcial'){ const a=num($('pamt').value), falta=Math.round((fat-a)*100)/100, rv=num($('prest').value)||falta;
+        r.amount=a; r.rest=Math.round(rv*100)/100; r.first=$('pfirst').value||next; r.juros=Math.max(0,Math.round((rv-falta)*100)/100);
+        if(!a || a>=fat){ r.ok=false; r.lines.push(a>=fat?'O valor cobre a fatura toda: use <b>Paguei tudo</b>.':'Informe quanto pagou agora.'); }
+        else { r.lines.push(`Faltou pagar: <b>${brl(falta)}</b>`); r.lines.push(`Vai para a fatura de ${esc(mlabel(r.first).toLowerCase())}: <b>${brl(rv)}</b>`);
+          if(r.juros>0) r.lines.push(`Juros: <b class="neg">${brl(r.juros)}</b>`); } }
+      if(m==='parcelado'){ const e=num($('eamt').value), n=parseInt($('pn').value)||0, i=num($('pinst').value), tot=Math.round((e+n*i)*100)/100;
+        r.amount=e; r.n=n; r.inst=i; r.first=$('pfirst2').value||next; r.juros=Math.max(0,Math.round((tot-fat)*100)/100);
+        if(!(n>0&&i>0)){ r.ok=false; r.lines.push('Informe o nº de parcelas e o valor de cada uma.'); }
+        else { r.lines.push(`Total que vai pagar: <b>${brl(tot)}</b>${e?` (entrada ${brl(e)} + ${n}× ${brl(i)})`:` (${n}× ${brl(i)})`}`);
+          r.lines.push(r.juros>0?`Juros do parcelamento: <b class="neg">${brl(r.juros)}</b>`:'Sem juros.'); } }
+      if(late>0) r.lines.unshift(`⚠ Pago com <b>${late} dia${late>1?'s':''} de atraso</b>.`);
+      $('calc').innerHTML=r.lines.map(l=>`<div>${l}</div>`).join(''); $('calc').hidden=!r.lines.length; return r; };
+    ov.addEventListener('input',calc); ov.addEventListener('change',calc); $('mode').addEventListener('click',()=>setTimeout(calc,0)); calc();
+    $('cancel').onclick=close;
+    $('ok').onclick=()=>{ const r=calc(), m=mode(); if(!r.ok){ toast('Confira os valores'); return; }
+      const at=($('at').value||nowL)+(($('at').value||'').length===16?':00':'');
+      const o={at, mode:m, amount:Math.round((r.amount||0)*100)/100, fat, due, juros:r.juros||0};
+      if($('pbank').value) o.bank=$('pbank').value;
+      if(m!=='total'){ const p={id:uid(), date:at.slice(0,10), card, owner:who, roll:true, obs:'',
+          cat:'Fatura do cartão', first:r.first,
+          desc: m==='parcial' ? 'Restante da fatura de '+mlabel(D).toLowerCase() : 'Parcelamento da fatura de '+mlabel(D).toLowerCase(),
+          n: m==='parcial'?1:r.n, inst: m==='parcial'?r.rest:Math.round(r.inst*100)/100 };
+        putItem('purchases',p); o.pid=p.id; o.first=r.first;
+        if(m==='parcial') o.rest=r.rest; else { o.n=r.n; o.inst=p.inst; } }
+      db.cardPaid[k]=o; setCardPaid(k,o); close(); render();
+      toast(m==='total'?(o.juros>0?'Fatura paga · '+brl(o.juros)+' de juros':'Fatura paga'):m==='parcial'?'Pagamento parcial registrado':'Parcelamento registrado'); };
+  });
+}
+
 /* ---------- Eventos ---------- */
 document.getElementById('prev').onclick=()=>{ month=madd(month,-1); render(); };
 document.getElementById('next').onclick=()=>{ month=madd(month,1); render(); };
@@ -1619,9 +1713,7 @@ view.addEventListener('click',e=>{
     if(ans===null) return;
     if(ans.trim()===''){ delete db.incomeMonth[k]; setIncome(k,null); } else { const v=num(ans); db.incomeMonth[k]=v; setIncome(k,v); }
     render(); return; }
-  if(d.cpay){ const i=d.cpay.lastIndexOf('|'), c=d.cpay.slice(0,i), w=d.cpay.slice(i+1), k=cpKey(pm,c,w);
-    db.cardPaid=db.cardPaid||{}; if(db.cardPaid[k]) delete db.cardPaid[k]; else db.cardPaid[k]=nowStamp();
-    setCardPaid(k, db.cardPaid[k]||null); render(); return; }
+  if(d.cpay){ e.stopPropagation(); const i=d.cpay.lastIndexOf('|'); payFatura(pm, d.cpay.slice(0,i), d.cpay.slice(i+1)); return; }
   if(d.pay){ e.stopPropagation(); const [k,id]=d.pay.split(':');
     if(k==='fix'){ const f=db.fixed.find(x=>x.id===id); f.paid=f.paid||{}; if(f.paid[pm]) delete f.paid[pm]; else f.paid[pm]=nowStamp(); putItem('fixed',f); }
     else { const v=db.variable.find(x=>x.id===id); v.paid=v.paid?false:nowStamp(); putItem('variable',v); }
