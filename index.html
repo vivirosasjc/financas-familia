@@ -158,6 +158,8 @@
   .pline button{border:0;background:none;color:var(--danger);font-size:1.1rem;cursor:pointer}
   .calc{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:4px 0 12px;font-size:.88rem;line-height:1.55} .calc .neg{color:var(--danger)}
   #mode{display:flex;gap:8px} #mode button{flex:1;font-weight:600} #mode button.on{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-dark)}
+  .tline{display:grid;grid-template-columns:1fr auto;column-gap:8px;font-size:.86rem;padding:5px 0;border-bottom:1px dashed var(--line)} .tline small{grid-column:2;text-align:right;color:var(--muted);font-size:.75rem} .tline span:first-child{min-width:0}
+  .saldo{border-left:5px solid var(--brand)} .saldo.bad{border-left-color:var(--danger)}
 </style>
 <style id="pstyle"></style>
 </head>
@@ -204,6 +206,7 @@ const DEFAULT = {
   savings: [],  // {id, box, who, kind:'in'|'out', value, date, monthly, end, obs}
   boxes: ['Poupança'],
   banks: [], banklog: [], transfers: [], od: [], odlog: [],
+  mainBank: {}, // banco principal (do dia a dia) de cada pessoa: {p1: idDoBanco}
   budget: {},   // {p1:{total, cats:{}}}
   cardPaid: {}, // {'YYYY-MM|cartão|p1': 'data/hora'}
   income: { p1: { track: true, pays: [] } }, // rule 'day' = dia fixo; 'bday' = Nº dia útil
@@ -746,14 +749,14 @@ function bankMoves(id, fromDT, toDT){
   const out=[], add=(at,value,desc,cat,kind)=>{ if(at>fromDT && at<=toDT && value) out.push({at,value:Math.round(value*100)/100,desc,cat,kind}); };
   const ms = monthsBetween(madd(fromDT.slice(0,7),-1), toDT.slice(0,7));
   db.fixed.forEach(f=>{ Object.entries(f.paid||{}).forEach(([k,st])=>{ if(!st) return; const at=stampOf(st,dueFixed(f,k)), v=fixedValue(f,k);
-    if(f.bank===id) add(at,-v,f.desc,f.cat,'fix'); if(f.toBank===id) add(at,v,f.desc,'Transferência','in'); }); });
-  db.variable.forEach(v=>{ if(v.bank===id && v.paid) add(stampOf(v.paid,dueVar(v)),-v.value,v.desc,v.cat,'var'); });
+    if(effBank(f.bank,f.payer)===id) add(at,-v,f.desc,f.cat,'fix'); if(f.toBank===id) add(at,v,f.desc,'Transferência','in'); }); });
+  db.variable.forEach(v=>{ if(v.paid && varBank(v)===id) add(stampOf(v.paid,dueVar(v)),-v.value,v.desc,v.cat,'var'); });
   Object.entries(db.cardPaid||{}).forEach(([k,st])=>{ if(!st) return; const [D,...rest]=k.split('|'), who=rest.pop(), card=rest.join('|'), ci=db.cardInfo[card]||{};
-    const o=cpObj(st); if(((o&&o.bank)||ci.bank)!==id) return; const val=cpPaidValue(D,card,who,fatValue(D,card,who));
+    const o=cpObj(st); if(effBank((o&&o.bank)||ci.bank, who)!==id) return; const val=cpPaidValue(D,card,who,fatValue(D,card,who));
     add(stampOf(st,dueCard(card,D)),-val,'Fatura '+card+(who!=='p1'?' ('+pname(who)+')':''),'Cartão','card'); });
-  PIDS().forEach(w=>paysOf(w).forEach(pay=>{ if(pay.bank!==id) return; ms.forEach(k=>add(payDate(pay,k)+'T00:00',payAmount(k,w,pay),'Salário '+payLabel(pay).toLowerCase()+(w!=='p1'?' ('+pname(w)+')':''),'Salário','in')); }));
-  ms.forEach(k=>{ occurIn(db.receitas,k,r=>r.bank===id).forEach(x=>add(x.date+'T00:00',x.r.value,x.r.desc,x.r.cat,'in'));
-    occurIn(db.savings,k,r=>r.bank===id).forEach(x=>add(x.date+'T12:00',x.r.kind==='out'?x.r.value:-x.r.value,(x.r.kind==='out'?'Resgate de ':'Guardado em ')+x.r.box,'Caixinha','save')); });
+  PIDS().forEach(w=>paysOf(w).forEach(pay=>{ if(effBank(pay.bank,w)!==id) return; ms.forEach(k=>add(payDate(pay,k)+'T00:00',payAmount(k,w,pay),'Salário '+payLabel(pay).toLowerCase()+(w!=='p1'?' ('+pname(w)+')':''),'Salário','in')); }));
+  ms.forEach(k=>{ occurIn(db.receitas,k,r=>effBank(r.bank,r.who)===id).forEach(x=>add(x.date+'T00:00',x.r.value,x.r.desc,x.r.cat,'in'));
+    occurIn(db.savings,k,r=>effBank(r.bank,r.who)===id).forEach(x=>add(x.date+'T12:00',x.r.kind==='out'?x.r.value:-x.r.value,(x.r.kind==='out'?'Resgate de ':'Guardado em ')+x.r.box,'Caixinha','save')); });
   (db.transfers||[]).forEach(t=>{ if(t.from===id) add(t.at,-t.value,'Transferência para '+bankName(t.to),'Transferência','tr'); if(t.to===id) add(t.at,t.value,'Transferência de '+bankName(t.from),'Transferência','tr'); });
   return out.sort((a,b)=>a.at.localeCompare(b.at));
 }
@@ -763,19 +766,76 @@ function bankBalance(id, atDT){ // saldo em um instante: último saldo conferido
   const b=bankById(id), from = base?base.at:((b&&b.since)||today())+'T00:00';
   return Math.round(((base?base.balance:0)+bankMoves(id,from,atDT).reduce((a,m)=>a+m.value,0))*100)/100;
 }
-// Previsão até o fim do mês: entradas programadas e contas ainda não pagas com este banco
-function bankForecast(id){
-  const t=today(), TM=t.slice(0,7), end=TM+'-'+pad2(lastDay(TM))+'T23:59', now=nowDT(); const items=[];
-  PIDS().forEach(w=>paysOf(w).forEach(pay=>{ if(pay.bank!==id) return; const d=payDate(pay,TM)+'T00:00'; if(d>now) items.push({at:d,value:payAmount(TM,w,pay),desc:'Salário '+payLabel(pay).toLowerCase()}); }));
-  occurIn(db.receitas,TM,r=>r.bank===id).forEach(x=>{ const d=x.date+'T00:00'; if(d>now) items.push({at:d,value:x.r.value,desc:x.r.desc}); });
-  occurIn(db.savings,TM,r=>r.bank===id).forEach(x=>{ const d=x.date+'T12:00'; if(d>now) items.push({at:d,value:x.r.kind==='out'?x.r.value:-x.r.value,desc:'Caixinha '+x.r.box}); });
+// Previsão até uma data (padrão: fim do mês): entradas programadas e contas ainda não pagas com este banco
+function bankForecast(id, until){
+  const t=today(), TM=t.slice(0,7), endD=until||TM+'-'+pad2(lastDay(TM)), end=endD+'T23:59', now=nowDT(), UM=endD.slice(0,7), ms=monthsBetween(TM,UM); const items=[];
+  const inRange = d => d>now && d<=end;
+  PIDS().forEach(w=>paysOf(w).forEach(pay=>{ if(effBank(pay.bank,w)!==id) return; ms.forEach(k=>{ const d=payDate(pay,k)+'T00:00';
+    if(inRange(d)) items.push({at:d,value:payAmount(k,w,pay),desc:'Salário '+payLabel(pay).toLowerCase()+(w!=='p1'?' ('+pname(w)+')':'')}); }); }));
+  ms.forEach(k=>{ occurIn(db.receitas,k,r=>effBank(r.bank,r.who)===id).forEach(x=>{ const d=x.date+'T00:00'; if(inRange(d)) items.push({at:d,value:x.r.value,desc:x.r.desc}); });
+    occurIn(db.savings,k,r=>effBank(r.bank,r.who)===id).forEach(x=>{ const d=x.date+'T12:00'; if(inRange(d)) items.push({at:d,value:x.r.kind==='out'?x.r.value:-x.r.value,desc:'Caixinha '+x.r.box}); }); });
   const seen=new Set();
-  [-2,-1,0].forEach(o=>dueItems(madd(TM,o)).forEach(x=>{ if(x.paid || x.due>end.slice(0,10)) return;
-    const bk = x.kind==='card' ? (db.cardInfo[x.card]||{}).bank : x.o.bank; const key=x.kind+(x.o?x.o.id:x.card+x.who)+x.D; if(seen.has(key)) return; seen.add(key);
-    if(bk===id) items.push({at:x.due+'T12:00',value:-x.value,desc:x.desc,late:x.due<t});
+  monthsBetween(madd(TM,-2),UM).forEach(M=>dueItems(M).forEach(x=>{ if(x.paid || x.due>endD) return;
+    const key=x.kind+(x.o?x.o.id:x.card+x.who)+x.D; if(seen.has(key)) return; seen.add(key);
+    const bk = x.kind==='card' ? effBank((db.cardInfo[x.card]||{}).bank, x.who) : x.kind==='var' ? varBank(x.o) : effBank(x.o.bank, x.who);
+    if(bk===id) items.push({at:(x.due<t?t:x.due)+'T12:00',value:-x.value,desc:x.desc+(x.who!=='p1'?' ('+pname(x.who)+')':''),late:x.due<t,due:x.due});
     if(x.kind==='fix' && x.o.toBank===id) items.push({at:x.due+'T12:00',value:x.value,desc:x.desc}); }));
   const now_=bankBalance(id), sum=items.reduce((a,i)=>a+i.value,0);
   return {now:now_, end:Math.round((now_+sum)*100)/100, items:items.sort((a,b)=>a.at.localeCompare(b.at))};
+}
+// Banco principal de cada pessoa: contas, faturas, salários e receitas sem banco escolhido contam nele
+const mainBankOf = w => { const id=db.mainBank&&db.mainBank[w]; return id&&bankById(id)?id:null; };
+const effBank = (bank, who) => bank || mainBankOf(who||'p1');
+const varBank = v => v.bank || (v.method==='dinheiro' ? null : mainBankOf(v.payer||'p1')); // dinheiro vivo não sai do banco
+function saldoHojeHTML(w){
+  if(!banksOf().length) return `<div class="card saldo"><h2>${icon('bank')}Quanto tem na conta hoje</h2>
+    <p class="muted" style="margin-top:0">Cadastre o banco que você usa no dia a dia e informe o saldo do extrato: o app calcula, dia a dia, como a conta vai ficar com as contas que ainda vão sair.</p>
+    <button class="btn primary" style="width:100%" data-banknew="1">+ Cadastrar banco</button></div>`;
+  const bid=mainBankOf(w);
+  if(!bid){ const mine=banksOf().filter(b=>(b.who||'p1')===w), list=mine.length?mine:banksOf();
+    return `<div class="card saldo"><h2>${icon('bank')}Qual é o banco principal de ${esc(pname(w))}?</h2>
+    <p class="muted" style="margin-top:0">É o banco do dia a dia. As contas, faturas e salários de ${esc(pname(w))} sem banco escolhido passam a contar nele, e o app mostra quanto tem na conta e como ela vai ficar.</p>
+    ${list.map(b=>`<button class="btn" style="width:100%;margin-bottom:8px" data-setmain="${w}|${b.id}">${esc(b.name)}</button>`).join('')}</div>`; }
+  const b=bankById(bid), sn=spendNow(w), t=today(), TM=t.slice(0,7);
+  const until = sn&&sn.next&&sn.next.date>t ? sn.next.date : TM+'-'+pad2(lastDay(TM));
+  const f=bankForecast(bid, until), log=bankLogs(bid)[0];
+  let bal=f.now; const rows=f.items.map(i=>{ bal=Math.round((bal+i.value)*100)/100; return {...i,bal}; });
+  const firstNeg = f.now<0 ? null : rows.find(r=>r.bal<0), low=Math.min(f.now,...rows.map(r=>r.bal));
+  const lim=b.limit||0, MAX=8;
+  return `<div class="card saldo ${f.now<0||firstNeg?'bad':''}"><h2>${icon('bank')}Na conta hoje · ${esc(b.name)}${PIDS().length>1?` <span class="chip ${w}">${esc(pname(w))}</span>`:''}</h2>
+    <div class="big ${f.now<0?'neg':'pos'}">${brl(f.now)}</div>
+    <div class="muted">${log?`saldo informado em ${dshort(log.at.slice(0,10))} às ${log.at.slice(11,16)}${f.now!==log.balance?' + o que entrou e saiu depois':''}`:'saldo ainda não informado'}</div>
+    ${lim?`<div class="sumline" style="margin-top:6px;gap:10px"><span>Disponível com o limite (${brl(lim)})</span><b class="${f.now+lim<0?'neg':''}">${brl(f.now+lim)}</b></div>`:''}
+    ${rows.length?`<h3 style="font-size:.9rem;margin:12px 0 4px">Até ${until===TM+'-'+pad2(lastDay(TM))?'o fim do mês':'o próximo salário ('+dshort(until)+')'}</h3>
+      ${rows.slice(0,MAX).map(r=>`<div class="tline"><span class="${r.late?'neg':''}">${dshort(r.late?r.due:r.at.slice(0,10))} · ${esc(r.desc)}${r.late?' (vencida)':''}</span><span class="${r.value<0?'':'pos'}">${r.value<0?'−':'+'} ${brl(Math.abs(r.value))}</span><small class="${r.bal<0?'neg':''}">fica ${brl(r.bal)}</small></div>`).join('')}
+      ${rows.length>MAX?`<div class="muted" style="font-size:.8rem;margin-top:4px">+ ${rows.length-MAX} lançamento(s): toque em "Ver extrato"</div>`:''}
+      <div class="sumline total"><span>Previsto em ${dshort(until)}</span><span class="${f.end<0?'neg':'pos'}">${brl(f.end)}</span></div>`
+    :`<p class="muted" style="margin:10px 0 0">Nenhuma conta deste banco para pagar até ${dshort(until)}.</p>`}
+    ${(()=>{ const ws=[], dd=r=>dshort(r.late?t:r.at.slice(0,10)), lowR=rows.find(r=>r.bal===low), over=lim?rows.find(r=>r.bal<-lim):null;
+      if(f.now<0) ws.push(`A conta está negativa${lim?` (usando ${brl(-f.now)} do cheque especial)`:''}.`);
+      else if(firstNeg) ws.push(`Fica negativa em ${dd(firstNeg)} (${esc(firstNeg.desc)}): ${brl(firstNeg.bal)}.`);
+      if(low<0 && lowR && (f.now<0||low<firstNeg.bal)) ws.push(`O ponto mais baixo é ${brl(low)}, em ${dd(lowR)}.`);
+      if(over) ws.push(`<b>Passa do limite do cheque especial em ${dd(over)}</b>: faltam ${brl(-over.bal-lim)}.`);
+      return ws.length?`<div class="warn">⚠ ${ws.join(' ')}</div>`:''; })()}
+    <div class="actions" style="margin-top:10px"><button class="btn" data-bank="${bid}">Ver extrato</button><button class="btn primary" data-saldohoje="${bid}">Informar saldo de hoje</button></div>
+    <p class="muted" style="margin:8px 0 0;font-size:.78rem">Conta a partir do saldo que você informou: soma o que entrou e tira as contas marcadas como pagas depois disso. Antes de informar o saldo, marque como pagas as contas que já saíram da conta.</p></div>`;
+}
+function formSaldoHoje(bid){
+  const b=bankById(bid); if(!b) return; const cur=bankBalance(bid), nowL=nowStamp().slice(0,16);
+  openSheet(`<h3>Saldo de hoje · ${esc(b.name)}</h3>
+    <p class="hint" style="margin:0 0 12px">Olhe o extrato ou o app do banco e informe o saldo que aparece agora. Pelo app, o saldo seria ${brl(cur)}.</p>
+    <label class="f">A conta está</label>
+    <div class="pick" id="sign"><button type="button" data-v="pos" class="neutral ${cur>=0?'on':''}">Positiva</button><button type="button" data-v="neg" class="neutral ${cur<0?'on':''}">Negativa (no limite)</button></div>
+    <label class="f" style="margin-top:12px">Valor (R$)<input id="sval" inputmode="decimal" placeholder="Ex.: 850,00"></label>
+    <label class="f">Data e hora<input id="sat" type="datetime-local" value="${nowL}"></label>
+    <p class="hint">Antes, marque como pagas as contas que já saíram da conta. A partir deste saldo, o app soma o que entrar e tira o que você marcar como pago.</p>
+    <div class="actions"><button class="btn" id="cancel">Cancelar</button><button class="btn primary" id="ok">Salvar</button></div>`,
+  (ov,close)=>{ const $=x=>ov.querySelector('#'+x); $('cancel').onclick=close;
+    $('ok').onclick=()=>{ const v=$('sval').value.trim(); if(v===''){ toast('Informe o valor (0 se estiver zerada)'); return; }
+      const val=Math.abs(num(v.replace(/[-−]/g,'')))*(($('sign').dataset.val||'pos')==='neg'?-1:1), at=($('sat').value||nowL);
+      const l={id:uid(),bank:bid,at:at.length===16?at:at.slice(0,16),ts:Date.now(),balance:Math.round(val*100)/100};
+      db.banklog=db.banklog||[]; db.banklog.push(l); putItem('banklog',l); toast('Saldo atualizado'); close(); render(); };
+    setTimeout(()=>$('sval').focus(),60); });
 }
 
 /* ---------- Cheque especial ---------- */
@@ -871,7 +931,7 @@ function banksHTML(){
     <div class="sumline total"><span>Previsto no fim do mês</span><span class="${endT<0?'neg':'pos'}">${brl(endT)}</span></div>
     ${rows.map(({b,bal,end,log})=>{ const used=bal<0?-bal:0, pct=b.limit?Math.min(100,used/b.limit*100):0;
       return `<div class="item" data-bank="${b.id}" style="display:block">
-        <div class="row"><b>${esc(b.name)}${b.who&&b.who!=='p1'?` <span class="chip ${b.who}">${esc(pname(b.who))}</span>`:''}</b><b class="${bal<0?'neg':''}">${brl(bal)}</b></div>
+        <div class="row"><b>${esc(b.name)}${Object.values(db.mainBank||{}).includes(b.id)?' <span class="chip fix">principal</span>':''}${b.who&&b.who!=='p1'?` <span class="chip ${b.who}">${esc(pname(b.who))}</span>`:''}</b><b class="${bal<0?'neg':''}">${brl(bal)}</b></div>
         ${used&&b.limit?`<div class="bbar"><i style="width:${pct}%;background:${pct>=80?'var(--danger)':'var(--alert)'}"></i></div>
           <div class="neg" style="font-size:.78rem;margin-top:3px">Cheque especial: ${Math.round(pct)}% do limite de ${brl(b.limit)}${b.rate?` · juros ~ ${brl(used*b.rate/100)}/mês`:''}</div>`:''}
         ${used&&!b.limit?`<div class="neg" style="font-size:.78rem;margin-top:3px">Conta negativa (sem limite cadastrado — toque e informe o limite)</div>`:''}
@@ -887,6 +947,8 @@ function formBank(b){
     <label class="f">De quem é a conta${pickHTML('who',b.who)}</label>
     ${isNew?`<label class="f">Saldo de hoje no extrato (R$)<input id="bal" inputmode="text" placeholder="Ex.: 1.250,00 ou -300,00 se estiver negativa"></label>
       <p class="hint">Use o sinal de menos se a conta estiver negativa (usando cheque especial).</p>`:''}
+    <label class="f" style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="bmain" ${isNew?(!mainBankOf(b.who||'p1')?'checked':''):(mainBankOf(b.who||'p1')===b.id?'checked':'')} style="width:auto;margin:0"> Banco principal desta pessoa (do dia a dia)</label>
+    <p class="hint">No banco principal entram também as contas, faturas, salários e receitas dessa pessoa que estão sem banco escolhido. Dinheiro vivo não conta.</p>
     <div class="f2"><label class="f">Limite do cheque especial (R$)<input id="limit" inputmode="decimal" value="${b.limit?fmtIn(b.limit):''}" placeholder="0 se não tiver"></label>
       <label class="f">Juros do cheque especial (% ao mês)<input id="rate" inputmode="decimal" value="${b.rate?fmtIn(b.rate):''}" placeholder="Ex.: 7,9"></label></div>
     <div class="actions">${isNew?'':'<button class="btn danger" id="del">Excluir</button>'}<button class="btn" id="cancel">Cancelar</button><button class="btn primary" id="ok">Salvar</button></div>`,
@@ -894,10 +956,12 @@ function formBank(b){
     if($('del')) $('del').onclick=()=>{ if(!confirm('Excluir este banco? Os lançamentos continuam, só ficam sem banco.')) return;
       db.banks=db.banks.filter(x=>x.id!==b.id); bankLogs(b.id).forEach(x=>{ db.banklog.splice(db.banklog.indexOf(x),1); delItem('banklog',x.id); }); putConfig(); close(); render(); };
     $('ok').onclick=()=>{ const name=$('bname').value.trim(); if(!name){ toast('Informe o nome do banco'); return; }
-      Object.assign(b,{name,who:ov.querySelector('[data-pick=who]').dataset.val,limit:num($('limit').value)||0,rate:num($('rate').value)||0});
+      const oldWho=b.who||'p1'; Object.assign(b,{name,who:ov.querySelector('[data-pick=who]').dataset.val,limit:num($('limit').value)||0,rate:num($('rate').value)||0});
+      db.mainBank=db.mainBank||{}; if(db.mainBank[oldWho]===b.id) delete db.mainBank[oldWho];
       db.banks=db.banks||[];
       if(isNew){ b.id=uid(); b.since=today(); db.banks.push(b); const v=$('bal').value.trim();
         const l={id:uid(),bank:b.id,at:nowDT(),ts:Date.now(),balance:v?parseSigned(v):0}; db.banklog.push(l); putItem('banklog',l); }
+      if($('bmain').checked) db.mainBank[b.who||'p1']=b.id;
       putConfig(); close(); render(); }; });
 }
 function bankSheet(id){
@@ -964,6 +1028,7 @@ function renderResumo(){
         ${g.saved?`<div class="sumline"><span>${g.saved>0?'Guardado nas caixinhas':'Resgatado das caixinhas'}</span><span>${g.saved>0?'− ':'+ '}${brl(Math.abs(g.saved))}</span></div>`:''}
         <div class="sumline muted"><span>Dessas contas, ainda falta pagar</span><span>${brl(g.open)}</span></div>
         ${g.saldo<0?`<div class="warn">⚠ As contas desse salário passam ${brl(-g.saldo)} do que você tem. Evite gastos novos.</div>`:''}</div>`; }
+    html+=saldoHojeHTML(pWho);
     const pl=payPlan(month,pWho);
     html+=`<div class="card" data-goto="salarios" style="cursor:pointer">
       <div class="row"><span class="muted">Saldo de ${esc(pname(pWho))} em ${esc(mlabel(month).toLowerCase())}</span><span class="muted">por salário ›</span></div>
@@ -1206,7 +1271,7 @@ function renderConfig(){
         : perm==='denied' ? '<p class="muted" style="margin:0">As notificações estão bloqueadas para este app. Libere em Configurações do celular → Apps → Minhas Finanças → Notificações. As contas vencidas continuam aparecendo em vermelho no Início.</p>'
         : '<p class="muted" style="margin-top:0">Ao abrir o app, mostra uma notificação se houver conta vencida sem pagamento (elas também aparecem em vermelho no Início).</p><button class="btn primary" style="width:100%" id="notifOn">Ativar aviso</button>'; })()}</div>
     <div class="card"><h2>Bancos</h2>
-      ${banksOf().map(b=>`<div class="listedit"><span data-bankedit="${b.id}" style="cursor:pointer">${esc(b.name)} <small class="muted">· ${esc(pname(b.who||'p1'))}${b.limit?' · cheque especial '+brl(b.limit):''} ›</small></span></div>`).join('')||'<p class="muted" style="margin-top:0">Cadastre suas contas bancárias (onde cai o salário, onde movimenta no dia a dia, onde cai o INSS…) e o limite do cheque especial de cada uma.</p>'}
+      ${banksOf().map(b=>`<div class="listedit"><span data-bankedit="${b.id}" style="cursor:pointer">${esc(b.name)} <small class="muted">· ${esc(pname(b.who||'p1'))}${mainBankOf(b.who||'p1')===b.id?' · principal':''}${b.limit?' · cheque especial '+brl(b.limit):''} ›</small></span></div>`).join('')||'<p class="muted" style="margin-top:0">Cadastre suas contas bancárias (onde cai o salário, onde movimenta no dia a dia, onde cai o INSS…) e o limite do cheque especial de cada uma.</p>'}
       <button class="btn primary" style="width:100%;margin-top:8px" data-banknew="1">+ Adicionar banco</button></div>
     <div class="card"><h2>Caixinhas</h2><div>${(db.boxes||[]).map((c,i)=>`<div class="listedit"><span>${esc(c)} <small class="muted">· ${brl(boxBalance(c))}</small></span><button data-delbox="${i}" aria-label="Remover">✕</button></div>`).join('')}</div>
       <div class="addline"><input id="newbox" placeholder="Ex.: Caixinha viagem"><button id="addbox">Adicionar</button></div></div>
@@ -1249,7 +1314,7 @@ function renderConfig(){
   view.querySelectorAll('[data-pdel]').forEach(el=>el.onclick=()=>{ const w=el.dataset.pdel;
     if(used(w)){ alert(`${pname(w)} tem contas, compras, salários ou bancos registrados. Para remover, primeiro exclua ou passe esses lançamentos para outra pessoa. Se quiser só trocar o nome, edite o campo.`); return; }
     if(!confirm(`Remover ${pname(w)} da lista de pessoas?`)) return;
-    delete db.people[w]; if(db.income) delete db.income[w]; if(db.budget) delete db.budget[w];
+    delete db.people[w]; if(db.income) delete db.income[w]; if(db.mainBank) delete db.mainBank[w]; if(db.budget) delete db.budget[w];
     if(fContas.who===w) fContas.who='all'; if(fCard.who===w) fCard.who='all'; if(pWho===w) pWho=PIDS()[0]; putConfig(); render(); });
   document.getElementById('addp').onclick=()=>{ const v=document.getElementById('newp').value.trim(); if(!v) return;
     const n=Math.max(0,...Object.keys(db.people).map(k=>+k.slice(1)||0))+1, w='p'+n;
@@ -1679,10 +1744,12 @@ document.getElementById('next').onclick=()=>{ month=madd(month,1); render(); };
 document.querySelectorAll('nav.tabs button').forEach(b=>b.onclick=()=>{ tab=b.dataset.tab; render(); window.scrollTo(0,0); });
 document.getElementById('fab').onclick=()=>{ tab==='resumo'?formConta('var'):tab==='cartao'?formCompra():tab==='salarios'?chooseAdd():fContas.type==='card'?formCompra():formConta(fContas.type==='fix'?'fix':'var'); };
 view.addEventListener('click',e=>{
-  const t=e.target.closest('[data-bnow],[data-bsnooze],[data-bank],[data-banknew],[data-bankedit],[data-transfer],[data-od],[data-odplan],[data-odedit],[data-odnew],[data-cview],[data-cal],[data-budget],[data-sav],[data-box],[data-addsav],[data-delbox],[data-pmonth],[data-gomonth],[data-pwho],[data-pcat],[data-rec],[data-income],[data-goto],[data-cardcfg],[data-cpay],[data-pay],[data-edit],[data-type],[data-who],[data-cwho],[data-ccard],[data-call],[data-delcat],[data-delcard]');
+  const t=e.target.closest('[data-saldohoje],[data-setmain],[data-bnow],[data-bsnooze],[data-bank],[data-banknew],[data-bankedit],[data-transfer],[data-od],[data-odplan],[data-odedit],[data-odnew],[data-cview],[data-cal],[data-budget],[data-sav],[data-box],[data-addsav],[data-delbox],[data-pmonth],[data-gomonth],[data-pwho],[data-pcat],[data-rec],[data-income],[data-goto],[data-cardcfg],[data-cpay],[data-pay],[data-edit],[data-type],[data-who],[data-cwho],[data-ccard],[data-call],[data-delcat],[data-delcard]');
   if(!t) return;
   const d=t.dataset;
   const pm=d.pm||month;
+  if(d.saldohoje){ formSaldoHoje(d.saldohoje); return; }
+  if(d.setmain){ const [w,id]=d.setmain.split('|'); db.mainBank=db.mainBank||{}; db.mainBank[w]=id; putConfig(); render(); toast(bankName(id)+' é o banco principal de '+pname(w)); return; }
   if(d.bank){ bankSheet(d.bank); return; }
   if(d.banknew){ formBank(); return; }
   if(d.bankedit){ formBank(bankById(d.bankedit)); return; }
