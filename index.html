@@ -160,6 +160,26 @@
   #mode{display:flex;gap:8px} #mode button{flex:1;font-weight:600} #mode button.on{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-dark)}
   .tline{display:grid;grid-template-columns:1fr auto;column-gap:8px;font-size:.86rem;padding:5px 0;border-bottom:1px dashed var(--line)} .tline small{grid-column:2;text-align:right;color:var(--muted);font-size:.75rem} .tline span:first-child{min-width:0}
   .saldo{border-left:5px solid var(--brand)} .saldo.bad{border-left-color:var(--danger)}
+  .repsheet{max-width:640px} .repsheet .f2 input{min-width:0;max-width:100%}
+  .rhead{display:flex;gap:10px;align-items:center;margin:6px 0 12px} .rhead img{width:36px;height:36px;border-radius:10px} .rhead b{display:block;font-size:1.05rem} .rhead span{color:var(--muted);font-size:.85rem}
+  .rtot{background:var(--brand-soft);border-radius:14px;padding:12px 14px;margin-bottom:10px} .rtot small{color:var(--brand-dark);font-weight:600}
+  .rhi{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px} .rhi>div{border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}
+  .rhi small{display:block;color:var(--muted);font-size:.75rem;font-weight:600} .rhi b{display:block;font-size:1rem;margin:2px 0;overflow-wrap:anywhere} .rhi span{font-size:.8rem;color:var(--muted)}
+  .rshare{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line);margin:4px 0 6px;gap:2px}
+  .rsec{border:1px solid var(--line);border-radius:14px;padding:12px;margin:12px 0;break-inside:avoid-page}
+  .rsech{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px} .rsech b{display:flex;gap:6px;align-items:center}
+  .repbody h4{margin:12px 0 4px;font-size:.85rem;color:var(--muted)}
+  .rline{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px dashed var(--line);font-size:.86rem;break-inside:avoid}
+  .rline span:first-child{min-width:0} .rv{text-align:right;white-space:nowrap;font-weight:600} .rv small{display:block;font-weight:400;font-size:.72rem}
+  .rquick{display:flex;gap:6px;flex-wrap:wrap;margin:-4px 0 10px} .rquick button{border:1px solid var(--line);background:var(--card);border-radius:20px;padding:6px 12px;font-size:.82rem;cursor:pointer}
+  .rlink{border:0;background:none;color:var(--brand);font-weight:600;cursor:pointer;padding:8px 0 0;font-size:.88rem}
+  @media print{
+    body.printing>*:not(.overlay){display:none!important}
+    body.printing .overlay{position:static;background:none;display:block}
+    body.printing .sheet{max-height:none;overflow:visible;border-radius:0;padding:0;max-width:none;box-shadow:none}
+    body.printing .noprint{display:none!important}
+    body.printing .bar i,body.printing .rshare i,body.printing .chip,body.printing .rtot{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  }
 </style>
 <style id="pstyle"></style>
 </head>
@@ -1062,6 +1082,7 @@ function renderResumo(){
       `${x.due<t?'<div class="sub neg" style="margin-top:6px">⚠ vencida</div>':''}${itemRowHTML(x).replace('<div class="sub">','<div class="sub"><span class="chip '+x.who+'">'+esc(pname(x.who))+'</span>')}`).join('')
     :'<div class="empty" style="padding:14px">Nada para pagar nos próximos 10 dias. 🎉</div>'}
     ${up.length?`<div class="sumline total"><span>Total</span><span>${brl(up.reduce((a,x)=>a+x.value,0))}</span></div>`:''}</div>`;
+  html+=reportCardHTML();
   // bancos (inclui cheque especial)
   html+=banksHTML();
   // orçamento
@@ -1199,7 +1220,7 @@ function renderContas(){
         <div class="sumline"><span>Já pago</span><span class="pos">${brl(paid)}</span></div>
         <div class="sumline total"><span>Falta pagar</span><span>${brl(total-paid)}</span></div>
         ${late.length?`<div class="warn">⚠ ${late.length} conta${late.length>1?'s':''} vencida${late.length>1?'s':''} sem pagamento (${brl(late.reduce((a,i)=>a+i.value,0))}).</div>`:''}
-        ${total?`<div class="bbar"><i style="width:${paid/total*100}%;background:var(--brand)"></i></div>`:''}</div>`;
+        ${total?`<div class="bbar"><i style="width:${paid/total*100}%;background:var(--brand)"></i></div>`:''}<button class="rlink" data-report="pessoa">📄 Gerar relatório</button></div>`;
   if(cView==='list'){
     if(!items.length) html+='<div class="card"><div class="empty">Nenhuma conta vencendo neste mês. Toque em + para adicionar.</div></div>';
     else { const days=[...new Set(items.map(i=>i.due))];
@@ -1233,6 +1254,7 @@ function renderCartao(){
   const fatList=Object.entries(fat).filter(([c,v])=>sumP(v)>0);
   view.innerHTML = (PIDS().length>1?segHTML([['all','Todos'],...PIDS().map(w=>[w,pname(w)])],fCard.who,'cwho'):'')
     + segHTML([['all','Todos os cartões'],...db.cards.map(c=>[c,c])],fCard.card,'ccard')
+    + `<div style="text-align:right;margin:-4px 0 6px"><button class="rlink" data-report="cartao">📄 Relatório dos cartões</button></div>`
     + limitsHTML(fCard.card==='all'?db.cards:[fCard.card])
     + (fatList.length?`<div class="card"><h2>Faturas do mês</h2>${fatList.map(([c,v])=>faturaHTML(c,v)).join('')}</div>`:'')
     + segHTML([['month','Parcelas deste mês'],['all','Todas as compras']],fCard.all?'all':'month','call')
@@ -1738,16 +1760,137 @@ function payFatura(D,card,who){
   });
 }
 
+
+/* ---------- Relatório: quem paga o quê, por categoria e por cartão ---------- */
+let rep={from:null,to:null,by:'pessoa',who:'all',card:'all'};
+function repItems(k){
+  const out=[];
+  fixedIn(k).forEach(f=>out.push({k,kind:'fix',who:f.payer||'p1',desc:f.desc,cat:f.cat||'Outros',value:fixedValue(f,k),date:dueFixed(f,k),paid:!!(f.paid&&f.paid[k])}));
+  variableIn(k).forEach(v=>out.push({k,kind:'var',who:v.payer||'p1',desc:v.desc,cat:v.cat||'Outros',value:v.value,date:v.date,paid:!!v.paid,method:v.method}));
+  purchasesIn(k).forEach(p=>out.push({k,kind:'card',who:p.owner||'p1',card:p.card,desc:p.desc,cat:p.cat||'Outros',roll:!!p.roll,value:p.inst,date:p.date||dueCard(p.card,k),idx:p.idx,n:p.n,paid:cardIsPaid(k,p.card,p.owner)}));
+  Object.entries(db.cardPaid||{}).forEach(([key,v])=>{ const o=cpObj(v); if(!o||!(o.juros>0.004)) return;
+    const [D,...rest]=key.split('|'), who=rest.pop(), card=rest.join('|'); if(D!==k) return;
+    out.push({k,kind:'card',who,card,desc:'Juros e encargos da fatura',cat:'Juros e encargos',value:o.juros,date:(cpAt(v)||'').slice(0,10)||dueCard(card,k),paid:true}); });
+  return out.map(x=>({...x,value:Math.round((x.value||0)*100)/100})).filter(x=>x.value);
+}
+const rSum = a => Math.round(a.reduce((s,x)=>s+x.value,0)*100)/100;
+const rGroup = (a,f) => a.reduce((m,x)=>{ const g=f(x); (m[g]=m[g]||[]).push(x); return m; },{});
+const rCats = a => Object.entries(rGroup(a,x=>x.cat)).map(([c,l])=>[c,rSum(l)]).sort((x,y)=>y[1]-x[1]);
+const rPct = (v,t) => t ? Math.round(v/t*100) : 0;
+const KIND={fix:'Fixa',var:'Variável',card:'Cartão'};
+function repData(){
+  const ms=monthsBetween(rep.from,rep.to); let all=[]; ms.forEach(k=>{ all=all.concat(repItems(k)); });
+  if(rep.who!=='all') all=all.filter(x=>x.who===rep.who);
+  if(rep.by==='cartao'){ all=all.filter(x=>x.kind==='card'); if(rep.card!=='all') all=all.filter(x=>x.card===rep.card); }
+  return {ms, items:all.filter(x=>!x.roll), rolls:all.filter(x=>x.roll)};
+}
+const repPeriod = () => rep.from===rep.to ? mlabel(rep.from) : mshort(rep.from)+' a '+mshort(rep.to);
+function repCatsHTML(items, total, max){
+  const cl=rCats(items).slice(0,max||6); if(!cl.length) return '';
+  const top=cl[0][1];
+  return cl.map(([c,v])=>`<div class="catrow"><div class="row"><span>${esc(c)}</span><span><b>${brl(v)}</b> <small class="muted">${rPct(v,total)}%</small></span></div>
+    <div class="bar" style="width:${Math.max(4,v/top*100)}%"><i style="width:100%;background:var(--exp)"></i></div></div>`).join('');
+}
+function repListHTML(items, showWho, multi){
+  return items.slice().sort((a,b)=>(a.date||'').localeCompare(b.date||'')).map(x=>`<div class="rline"><span>
+    <b>${esc(x.desc)}</b>${showWho&&PIDS().length>1?` <span class="chip ${x.who}">${esc(pname(x.who))}</span>`:''}<br>
+    <small class="muted">${x.date?dshort(x.date)+(multi?'/'+x.date.slice(2,4):'')+' · ':''}${KIND[x.kind]}${x.card?' '+esc(x.card):''} · ${esc(x.cat)}${x.idx&&x.n>1?` · parcela ${x.idx}/${x.n}`:''}</small></span>
+    <span class="rv">${brl(x.value)}<small class="${x.paid?'pos':'muted'}">${x.paid?'✓ pago':'a pagar'}</small></span></div>`).join('');
+}
+function repHighlights(items, total){
+  if(!items.length) return '';
+  const cl=rCats(items), big=items.slice().sort((a,b)=>b.value-a.value)[0];
+  return `<div class="rhi"><div><small>Maior gasto</small><b>${esc(cl[0][0])}</b><span>${brl(cl[0][1])} · ${rPct(cl[0][1],total)}% do total</span></div>
+    <div><small>Maior conta</small><b>${esc(big.desc)}</b><span>${brl(big.value)}${PIDS().length>1?' · '+esc(pname(big.who)):''}${big.card?' · '+esc(big.card):''}</span></div></div>`;
+}
+function repBodyHTML(){
+  const {ms,items,rolls}=repData(), total=rSum(items), multi=ms.length>1, ppl=PIDS();
+  const paid=rSum(items.filter(x=>x.paid));
+  let h=`<div class="rhead"><img src="icons/icon-192.png" alt=""><div><b>Relatório ${rep.by==='cartao'?'dos cartões':'das contas'}</b><span>${esc(repPeriod())}${rep.who!=='all'?' · '+esc(pname(rep.who)):''}${rep.by==='cartao'&&rep.card!=='all'?' · '+esc(rep.card):''}</span></div></div>`;
+  if(!items.length) return h+'<div class="empty">Nada lançado nesse período.</div>';
+  h+=`<div class="rtot"><small>Total ${rep.by==='cartao'?'nos cartões':'de contas'}</small><div class="big">${brl(total)}</div>
+    <div class="row muted"><span>Pago ${brl(paid)}</span><span>Falta pagar ${brl(Math.round((total-paid)*100)/100)}</span></div></div>`;
+  h+=repHighlights(items,total);
+  if(rep.by==='pessoa'){
+    const byW=rGroup(items,x=>x.who), ws=ppl.filter(w=>byW[w]).concat(Object.keys(byW).filter(w=>!ppl.includes(w)));
+    if(ws.length>1) h+=`<h4>Quem paga o quê</h4><div class="rshare">${ws.map(w=>`<i style="width:${rSum(byW[w])/total*100}%;background:var(--${w})"></i>`).join('')}</div>
+      ${ws.map(w=>`<div class="sumline"><span><span class="chip ${w}">${esc(pname(w))}</span></span><span><b>${brl(rSum(byW[w]))}</b> <small class="muted">${rPct(rSum(byW[w]),total)}%</small></span></div>`).join('')}`;
+    ws.forEach(w=>{ const l=byW[w], t=rSum(l), k=rGroup(l,x=>x.kind), cl=rCats(l);
+      h+=`<div class="rsec"><div class="rsech"><span class="chip ${w}" style="font-size:.85rem">${esc(pname(w))}</span><b>${brl(t)}</b></div>
+        ${['fix','var','card'].filter(x=>k[x]).map(x=>`<div class="sumline"><span>${x==='fix'?'Contas fixas':x==='var'?'Despesas variáveis':'Cartão de crédito'} <small class="muted">· ${k[x].length}</small></span><span>${brl(rSum(k[x]))}</span></div>`).join('')}
+        <div class="sumline"><span>Maior gasto</span><span><b>${esc(cl[0][0])}</b> · ${brl(cl[0][1])}</span></div>
+        <h4>Por categoria</h4>${repCatsHTML(l,t,5)}
+        <h4>Contas e compras</h4>${repListHTML(l,false,multi)}
+        <div class="sumline total"><span>Total de ${esc(pname(w))}</span><span>${brl(t)}</span></div></div>`; });
+  } else {
+    const byC=rGroup(items,x=>x.card);
+    Object.entries(byC).sort((a,b)=>rSum(b[1])-rSum(a[1])).forEach(([c,l])=>{ const t=rSum(l), byW=rGroup(l,x=>x.who), cl=rCats(l);
+      h+=`<div class="rsec"><div class="rsech"><b>${icon('card')} ${esc(c)}</b><b>${brl(t)}</b></div>
+        ${Object.keys(byW).length>1||PIDS().length>1?Object.entries(byW).map(([w,lw])=>`<div class="sumline"><span><span class="chip ${w}">${esc(pname(w))}</span></span><span>${brl(rSum(lw))} <small class="muted">${rPct(rSum(lw),t)}%</small></span></div>`).join(''):''}
+        <div class="sumline"><span>Maior gasto</span><span><b>${esc(cl[0][0])}</b> · ${brl(cl[0][1])}</span></div>
+        <h4>Por categoria</h4>${repCatsHTML(l,t,5)}
+        <h4>Compras</h4>${repListHTML(l,true,multi)}
+        <div class="sumline total"><span>Total ${esc(c)}</span><span>${brl(t)}</span></div></div>`; });
+  }
+  h+=`<div class="rsec"><h4 style="margin-top:0">Ranking de categorias${rep.who==='all'&&ppl.length>1?' (todos)':''}</h4>${repCatsHTML(items,total,10)}</div>`;
+  if(rolls.length) h+=`<p class="muted" style="font-size:.78rem">Restantes e parcelamentos de faturas anteriores (${brl(rSum(rolls))}) não entram no total, para não contar a mesma compra duas vezes. Os juros entram como "Juros e encargos".</p>`;
+  h+=`<p class="muted" style="font-size:.75rem;text-align:center">Gerado em ${dlabel(today())} pelo Minhas Finanças</p>`;
+  return h;
+}
+function repText(){
+  const {items}=repData(), total=rSum(items); if(!items.length) return 'Relatório '+repPeriod()+': nada lançado.';
+  const cl=rCats(items), byW=rGroup(items,x=>x.who);
+  let t=`Relatório ${rep.by==='cartao'?'dos cartões':'das contas'} · ${repPeriod()}\nTotal: ${brl(total)}\n`;
+  if(rep.by==='pessoa') Object.entries(byW).forEach(([w,l])=>{ const c=rCats(l)[0]; t+=`• ${pname(w)}: ${brl(rSum(l))} (${rPct(rSum(l),total)}%) · maior gasto: ${c[0]} ${brl(c[1])}\n`; });
+  else Object.entries(rGroup(items,x=>x.card)).forEach(([c,l])=>{ t+=`• ${c}: ${brl(rSum(l))}\n`; });
+  t+=`Maior gasto: ${cl[0][0]} · ${brl(cl[0][1])} (${rPct(cl[0][1],total)}%)\nTop categorias: ${cl.slice(0,3).map(([c,v])=>c+' '+brl(v)).join(' · ')}`;
+  return t;
+}
+function openReport(by){
+  rep.by=by||'pessoa'; rep.from=rep.to=month; rep.who='all'; rep.card=(rep.by==='cartao'&&fCard.card!=='all')?fCard.card:'all';
+  openSheet(`<div class="noprint"><h3>Relatório</h3>
+      ${segHTML([['pessoa','Por pessoa'],['cartao','Por cartão']],rep.by,'rpby')}
+      <div class="f2"><label class="f">De<input id="rfrom" type="month" value="${rep.from}"></label><label class="f">Até<input id="rto" type="month" value="${rep.to}"></label></div>
+      <div class="rquick"><button data-rpq="0">Este mês</button><button data-rpq="3">Últimos 3 meses</button><button data-rpq="y">Este ano</button></div>
+      <div id="rfil"></div></div>
+    <div id="repBody" class="repbody"></div>
+    <div class="actions noprint" style="margin-top:12px"><button class="btn" id="cancel">Fechar</button><button class="btn" id="rshare">Enviar resumo</button><button class="btn primary" id="rprint">PDF / imprimir</button></div>`,
+  (ov,close)=>{ const $=x=>ov.querySelector('#'+x);
+    ov.querySelector('.sheet').classList.add('repsheet');
+    const fil=()=>{ const ppl=PIDS();
+      $('rfil').innerHTML=(ppl.length>1?segHTML([['all','Todos'],...ppl.map(w=>[w,pname(w)])],rep.who,'rpwho'):'')
+        +(rep.by==='cartao'&&db.cards.length>1?segHTML([['all','Todos os cartões'],...db.cards.map(c=>[c,c])],rep.card,'rpcard'):''); };
+    const draw=()=>{ fil(); ov.querySelectorAll('[data-rpby]').forEach(b=>b.classList.toggle('on',b.dataset.rpby===rep.by)); $('repBody').innerHTML=repBodyHTML(); };
+    ov.addEventListener('click',e=>{ const b=e.target.closest('[data-rpby],[data-rpwho],[data-rpcard],[data-rpq]'); if(!b) return; const d=b.dataset;
+      if(d.rpby){ rep.by=d.rpby; rep.card='all'; } if(d.rpwho) rep.who=d.rpwho; if(d.rpcard) rep.card=d.rpcard;
+      if(d.rpq){ const TM=month; if(d.rpq==='0'){ rep.from=rep.to=TM; } else if(d.rpq==='3'){ rep.from=madd(TM,-2); rep.to=TM; } else { rep.from=TM.slice(0,4)+'-01'; rep.to=TM; } $('rfrom').value=rep.from; $('rto').value=rep.to; }
+      draw(); });
+    const per=()=>{ let a=$('rfrom').value||month, b=$('rto').value||a; if(b<a){ const x=a; a=b; b=x; } if(mdiff(a,b)>36) a=madd(b,-36); rep.from=a; rep.to=b; draw(); };
+    $('rfrom').addEventListener('change',per); $('rto').addEventListener('change',per);
+    $('cancel').onclick=close;
+    $('rprint').onclick=()=>{ document.body.classList.add('printing'); setTimeout(()=>{ window.print(); setTimeout(()=>document.body.classList.remove('printing'),500); },50); };
+    $('rshare').onclick=async()=>{ const t=repText();
+      try{ if(navigator.share){ await navigator.share({title:'Relatório – Minhas Finanças',text:t}); return; } }catch(e){ if(e&&e.name==='AbortError') return; }
+      try{ await navigator.clipboard.writeText(t); toast('Resumo copiado: cole no WhatsApp'); }catch(e){ prompt('Copie o resumo:',t); } };
+    draw(); });
+}
+function reportCardHTML(){
+  return `<div class="card"><h2>${icon('chart')}Relatório</h2>
+    <p class="muted" style="margin-top:0">Quanto ${PIDS().length>1?'cada um paga':'você paga'}, o maior gasto, as categorias e os cartões, do mês ou de vários meses. Dá para salvar em PDF ou enviar no WhatsApp.</p>
+    <div class="actions"><button class="btn" data-report="cartao">Por cartão</button><button class="btn primary" data-report="pessoa">${PIDS().length>1?'Por pessoa':'Gerar relatório'}</button></div></div>`;
+}
+
 /* ---------- Eventos ---------- */
 document.getElementById('prev').onclick=()=>{ month=madd(month,-1); render(); };
 document.getElementById('next').onclick=()=>{ month=madd(month,1); render(); };
 document.querySelectorAll('nav.tabs button').forEach(b=>b.onclick=()=>{ tab=b.dataset.tab; render(); window.scrollTo(0,0); });
 document.getElementById('fab').onclick=()=>{ tab==='resumo'?formConta('var'):tab==='cartao'?formCompra():tab==='salarios'?chooseAdd():fContas.type==='card'?formCompra():formConta(fContas.type==='fix'?'fix':'var'); };
 view.addEventListener('click',e=>{
-  const t=e.target.closest('[data-saldohoje],[data-setmain],[data-bnow],[data-bsnooze],[data-bank],[data-banknew],[data-bankedit],[data-transfer],[data-od],[data-odplan],[data-odedit],[data-odnew],[data-cview],[data-cal],[data-budget],[data-sav],[data-box],[data-addsav],[data-delbox],[data-pmonth],[data-gomonth],[data-pwho],[data-pcat],[data-rec],[data-income],[data-goto],[data-cardcfg],[data-cpay],[data-pay],[data-edit],[data-type],[data-who],[data-cwho],[data-ccard],[data-call],[data-delcat],[data-delcard]');
+  const t=e.target.closest('[data-report],[data-saldohoje],[data-setmain],[data-bnow],[data-bsnooze],[data-bank],[data-banknew],[data-bankedit],[data-transfer],[data-od],[data-odplan],[data-odedit],[data-odnew],[data-cview],[data-cal],[data-budget],[data-sav],[data-box],[data-addsav],[data-delbox],[data-pmonth],[data-gomonth],[data-pwho],[data-pcat],[data-rec],[data-income],[data-goto],[data-cardcfg],[data-cpay],[data-pay],[data-edit],[data-type],[data-who],[data-cwho],[data-ccard],[data-call],[data-delcat],[data-delcard]');
   if(!t) return;
   const d=t.dataset;
   const pm=d.pm||month;
+  if(d.report){ openReport(d.report); return; }
   if(d.saldohoje){ formSaldoHoje(d.saldohoje); return; }
   if(d.setmain){ const [w,id]=d.setmain.split('|'); db.mainBank=db.mainBank||{}; db.mainBank[w]=id; putConfig(); render(); toast(bankName(id)+' é o banco principal de '+pname(w)); return; }
   if(d.bank){ bankSheet(d.bank); return; }
