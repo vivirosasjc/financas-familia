@@ -1820,7 +1820,7 @@ function repBodyHTML(){
       h+=`<div class="rsec"><div class="rsech"><span class="chip ${w}" style="font-size:.85rem">${esc(pname(w))}</span><b>${brl(t)}</b></div>
         ${['fix','var','card'].filter(x=>k[x]).map(x=>`<div class="sumline"><span>${x==='fix'?'Contas fixas':x==='var'?'Despesas variáveis':'Cartão de crédito'} <small class="muted">· ${k[x].length}</small></span><span>${brl(rSum(k[x]))}</span></div>`).join('')}
         <div class="sumline"><span>Maior gasto</span><span><b>${esc(cl[0][0])}</b> · ${brl(cl[0][1])}</span></div>
-        <h4>Por categoria</h4>${repCatsHTML(l,t,5)}
+        <h4>Por categoria</h4>${repCatsHTML(l,t,ws.length>1?5:10)}
         <h4>Contas e compras</h4>${repListHTML(l,false,multi)}
         <div class="sumline total"><span>Total de ${esc(pname(w))}</span><span>${brl(t)}</span></div></div>`; });
   } else {
@@ -1829,7 +1829,7 @@ function repBodyHTML(){
       h+=`<div class="rsec"><div class="rsech"><b>${icon('card')} ${esc(c)}</b><b>${brl(t)}</b></div>
         ${Object.keys(byW).length>1||PIDS().length>1?Object.entries(byW).sort((a,b)=>(+a[0].slice(1))-(+b[0].slice(1))).map(([w,lw])=>`<div class="sumline"><span><span class="chip ${w}">${esc(pname(w))}</span></span><span>${brl(rSum(lw))} <small class="muted">${rPct(rSum(lw),t)}%</small></span></div>`).join(''):''}
         <div class="sumline"><span>Maior gasto</span><span><b>${esc(cl[0][0])}</b> · ${brl(cl[0][1])}</span></div>
-        <h4>Por categoria</h4>${repCatsHTML(l,t,5)}
+        <h4>Por categoria</h4>${repCatsHTML(l,t,Object.keys(byC).length>1?5:10)}
         ${PIDS().filter(w=>byW[w]).concat(Object.keys(byW).filter(w=>!PIDS().includes(w))).map(w=>{ const lw=byW[w], tw=rSum(lw), cw=rCats(lw)[0];
           return `<div class="rpers" style="border-left-color:var(--${w})"><div class="rsech"><span class="chip ${w}" style="font-size:.85rem">${esc(pname(w))}</span><b>${brl(tw)}</b></div>
             <div class="muted" style="font-size:.8rem">${lw.length} compra${lw.length>1?'s':''} · maior gasto: ${esc(cw[0])} ${brl(cw[1])}</div>
@@ -1837,7 +1837,8 @@ function repBodyHTML(){
             <div class="sumline total"><span>Total de ${esc(pname(w))} no ${esc(c)}</span><span>${brl(tw)}</span></div></div>`; }).join('')}
         ${Object.keys(byW).length>1?`<div class="sumline total"><span>Total ${esc(c)}</span><span>${brl(t)}</span></div>`:''}</div>`; });
   }
-  h+=`<div class="rsec"><h4 style="margin-top:0">Ranking de categorias${rep.who==='all'&&ppl.length>1?' (todos)':''}</h4>${repCatsHTML(items,total,10)}</div>`;
+  const groups = rep.by==='cartao' ? new Set(items.map(x=>x.card)).size : new Set(items.map(x=>x.who)).size;
+  if(groups>1) h+=`<div class="rsec"><h4 style="margin-top:0">Ranking de categorias (${rep.by==='cartao'?'todos os cartões':'todos'})</h4>${repCatsHTML(items,total,10)}</div>`;
   if(rolls.length) h+=`<p class="muted" style="font-size:.78rem">Restantes e parcelamentos de faturas anteriores (${brl(rSum(rolls))}) não entram no total, para não contar a mesma compra duas vezes. Os juros entram como "Juros e encargos".</p>`;
   h+=`<p class="muted" style="font-size:.75rem;text-align:center">Gerado em ${dlabel(today())} pelo Minhas Finanças</p>`;
   return h;
