@@ -181,6 +181,7 @@
     body.printing .noprint{display:none!important}
     body.printing .bar i,body.printing .rshare i,body.printing .chip,body.printing .rtot{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   }
+  .vchg{border:1px dashed var(--line);border-radius:12px;padding:10px 12px;margin:-4px 0 12px}
 </style>
 <style id="pstyle"></style>
 </head>
@@ -511,8 +512,17 @@ function toast(t){ const el=document.createElement('div'); el.className='toast';
 const fixedValue = (f,k) => (f.values && f.values[k]!=null) ? f.values[k] : f.value;
 function fixedIn(k){ return db.fixed.filter(f => (!f.start || mdiff(f.start,k)>=0) && (!f.end || mdiff(k,f.end)>=0)); }
 function variableIn(k){ return db.variable.filter(v => v.date && v.date.slice(0,7)===k); }
+// Mudança do dia de vencimento: meses sem fatura (o banco juntou com a seguinte) e o dia antigo até certa fatura
+const cardSkip = (c,k) => { const ci=db.cardInfo&&db.cardInfo[c]; return !!(ci&&ci.skip&&ci.skip.includes(k)); };
+function cardMonths(p){ const out=[]; let k=p.first, g=0; while(out.length<p.n && g++<240){ if(!cardSkip(p.card,k)) out.push(k); k=madd(k,1); } return out; }
+function purchaseIdx(p,k){ const ci=db.cardInfo&&db.cardInfo[p.card];
+  if(!(ci&&ci.skip&&ci.skip.length)){ const i=mdiff(p.first,k); return (i>=0&&i<p.n)?i+1:0; }
+  return cardMonths(p).indexOf(k)+1; }
+const purchaseFirst = p => cardMonths(p)[0]||p.first;
+const purchaseLast = p => { const m=cardMonths(p); return m[m.length-1]||p.first; };
+const nextCardMonth = (c,k) => { let m=madd(k,1), g=0; while(cardSkip(c,m) && g++<24) m=madd(m,1); return m; };
 function purchasesIn(k){
-  return db.purchases.map(p => { const i = mdiff(p.first,k); return (i>=0 && i<p.n) ? {...p, idx:i+1} : null; }).filter(Boolean);
+  return db.purchases.map(p => { const i=purchaseIdx(p,k); return i ? {...p, idx:i} : null; }).filter(Boolean);
 }
 function summary(k){
   const s = { cats:{}, cards:{} }; PIDS().forEach(w=>{ s[w]={fix:0,var:0,card:0,open:0}; });
@@ -562,7 +572,8 @@ const payAmount = (k,who,pay) => { const v=db.incomeMonth[incKey(k,who,pay.id)];
 const cardDue = c => (db.cardInfo&&db.cardInfo[c]&&db.cardInfo[c].due) || 10;
 const dueFixed = (f,k) => k+'-'+pad2(Math.min(f.day||1,lastDay(k)));
 const dueVar = v => v.due || v.date;
-const dueCard = (c,k) => k+'-'+pad2(Math.min(cardDue(c),lastDay(k)));
+function cardDueOn(c,k){ const ci=(db.cardInfo&&db.cardInfo[c])||{}; const h=(ci.hist||[]).filter(x=>x.until>=k).sort((a,b)=>a.until.localeCompare(b.until))[0]; return h?h.due:cardDue(c); }
+const dueCard = (c,k) => k+'-'+pad2(Math.min(cardDueOn(c,k),lastDay(k)));
 function autoPay(who, due){ // último salário recebido até o vencimento
   const D=due.slice(0,7); let best=null;
   [-1,0].forEach(off=>paysOf(who).forEach(pay=>{ const dt=payDate(pay,madd(D,off)); if(dt<=due && (!best||dt>best.date)) best={pd:pay.id,off,date:dt}; }));
@@ -708,7 +719,7 @@ function upcoming(days){ // contas não pagas: vencidas (até 60 dias) e as que 
 const cardLimit = c => (db.cardInfo&&db.cardInfo[c]&&db.cardInfo[c].limit) || 0;
 function limitUsed(c, skipId){ // parcelas de faturas deste mês em diante que ainda não foram pagas
   const M0=today().slice(0,7); let u=0;
-  db.purchases.filter(p=>p.card===c && p.id!==skipId).forEach(p=>{ for(let i=0;i<p.n;i++){ const D=madd(p.first,i); if(mdiff(M0,D)>=0 && !db.cardPaid[cpKey(D,c,p.owner)]) u+=p.inst; } });
+  db.purchases.filter(p=>p.card===c && p.id!==skipId).forEach(p=>{ cardMonths(p).forEach(D=>{ if(mdiff(M0,D)>=0 && !db.cardPaid[cpKey(D,c,p.owner)]) u+=p.inst; }); });
   return Math.round(u*100)/100;
 }
 function limitsHTML(list){
@@ -1245,7 +1256,7 @@ function renderContas(){
 }
 
 function renderCartao(){
-  let items = fCard.all ? db.purchases.map(p=>{const i=mdiff(p.first,month);return {...p,idx:(i>=0&&i<p.n)?i+1:null};}) : purchasesIn(month);
+  let items = fCard.all ? db.purchases.map(p=>({...p,idx:purchaseIdx(p,month)||null})) : purchasesIn(month);
   if(fCard.who!=='all') items=items.filter(p=>p.owner===fCard.who);
   if(fCard.card!=='all') items=items.filter(p=>p.card===fCard.card);
   items.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
@@ -1263,7 +1274,7 @@ function renderCartao(){
       <div class="item" data-edit="card:${p.id}">
         <div class="main"><div class="title">${esc(p.desc)}</div>
           <div class="sub"><span class="chip ${p.owner}">${esc(pname(p.owner))}</span>${esc(p.card)} · ${esc(p.cat)}</div>${p.date?`<div class="pdate">Compra: ${p.date.slice(8,10)}/${p.date.slice(5,7)}/${p.date.slice(0,4)}</div>`:''}${p.obs?`<div class="obs">${esc(p.obs)}</div>`:''}</div>
-        <div class="val">${brl(p.inst)}<small>${p.idx?`parcela ${p.idx}/${p.n}`:(mdiff(p.first,month)<0?`começa ${mshort(p.first)}`:`terminou ${mshort(madd(p.first,p.n-1))}`)} · total ${brl(p.inst*p.n)}</small></div>
+        <div class="val">${brl(p.inst)}<small>${p.idx?`parcela ${p.idx}/${p.n}`:(mdiff(purchaseFirst(p),month)<0?`começa ${mshort(purchaseFirst(p))}`:mdiff(purchaseLast(p),month)<0?`terminou ${mshort(purchaseLast(p))}`:'sem fatura neste mês')} · total ${brl(p.inst*p.n)}</small></div>
       </div>`).join(''):'<div class="empty">Nenhuma compra aqui. Toque em + para adicionar.</div>'}</div>`;
 }
 
@@ -1396,7 +1407,8 @@ const METH={dinheiro:'Dinheiro',debito:'Débito',pix:'Pix',credito:'Crédito'};
 // Fatura em que cai a 1ª parcela: considera o fechamento ~7 dias antes do vencimento do cartão
 function suggestFirst(card, date){
   let M=date.slice(0,7);
-  for(let i=0;i<3;i++){ const close=addDays(dueCard(card,M),-7); if(date<close) return M; M=madd(M,1); }
+  for(let i=0;i<6;i++){ if(cardSkip(card,M)){ M=madd(M,1); continue; } const close=addDays(dueCard(card,M),-7); if(date<close) return M; M=madd(M,1); }
+  while(cardSkip(card,M)) M=madd(M,1);
   return M;
 }
 function formConta(kind,o,dm){
@@ -1660,6 +1672,18 @@ function formCartao(name){
     <div class="f2"><label class="f">Dia do vencimento da fatura<input id="due" type="number" min="1" max="31" inputmode="numeric" value="${esc(ci.due||'')}" placeholder="Ex.: 10"></label>
       <label class="f">Limite do cartão (R$)<input id="limit" inputmode="decimal" value="${ci.limit?fmtIn(ci.limit):''}" placeholder="Opcional"></label></div>
     <p class="hint">A fatura de um mês vence nesse dia daquele mês. Ex.: as parcelas da fatura de dezembro vencem no dia 10/12.</p>
+    <div class="vchg">
+      ${(ci.hist||[]).length||(ci.skip||[]).length?`<div class="muted" style="font-size:.82rem;margin-bottom:6px">${(ci.hist||[]).slice().sort((a,b)=>a.until.localeCompare(b.until)).map(h=>`Até a fatura de ${esc(mshort(h.until))} vencia dia ${h.due}.`).join(' ')} ${(ci.skip||[]).map(k=>`Sem fatura em ${esc(mshort(k))}.`).join(' ')} <button type="button" class="link" style="margin:0;font-size:.82rem;color:var(--danger)" id="vundo">desfazer mudança</button></div>`:''}
+      <button type="button" class="link" style="margin:0" id="vopen">Mudou o dia do vencimento?</button>
+      <div id="vbox" hidden>
+        <p class="hint" style="margin:8px 0">Use quando o banco troca o dia de vencimento. As faturas antigas continuam com o dia antigo.</p>
+        <div class="f2"><label class="f">Dia antigo<input id="vold" type="number" min="1" max="31" inputmode="numeric" value="${esc(cardDueOn(name,month))}"></label>
+          <label class="f">Novo dia<input id="vnew" type="number" min="1" max="31" inputmode="numeric" placeholder="Ex.: 10"></label></div>
+        <label class="f">Última fatura com o dia antigo<input id="vuntil" type="month" value="${month}"></label>
+        <label class="f" style="display:flex;gap:8px;align-items:flex-start;color:var(--ink);font-weight:500"><input type="checkbox" id="vskip" checked style="width:auto;margin:2px 0 0"> <span id="vskipl">O banco pulou a fatura seguinte</span></label>
+        <p class="hint" id="vhint"></p>
+        <button type="button" class="btn primary" style="width:100%" id="vsave">Aplicar mudança</button>
+      </div></div>
     ${PIDS().map(w=>`<label class="f">${PIDS().length>1?'Parte de '+esc(pname(w))+': pagar com':'Pagar com'}<select id="pay_${w}">${rel(w)}</select></label>`).join('')}
     <label class="f">Fatura paga pelo banco<select id="cbank">${bankOpts(ci.bank)}</select></label>
     <p class="hint" id="exHint"></p>
@@ -1669,9 +1693,22 @@ function formCartao(name){
     const ex=()=>{ const d=parseInt($('due').value)||10, D=madd(month,1), due=D+'-'+pad2(Math.min(d,lastDay(D)));
       $('exHint').textContent='Exemplo, fatura de '+mlabel(D).toLowerCase()+' (vence '+dshort(due)+'): '+PIDS().map(w=>{ const v=$('pay_'+w).value.split('|'), r=resolvePay(w,v[0]?{pd:v[0],off:+v[1]}:null,due); return pname(w)+' → '+(r?'salário de '+dshort(r.date):'sem salário'); }).join(' · '); };
     ['due',...PIDS().map(w=>'pay_'+w)].forEach(id=>{ $(id).addEventListener('input',ex); $(id).addEventListener('change',ex); }); ex();
+    const vinfo=()=>{ const u=$('vuntil').value||month, nx=madd(u,1), nx2=madd(u,2), nd=parseInt($('vnew').value)||0, od=parseInt($('vold').value)||cardDue(name), sk=$('vskip').checked;
+      $('vskipl').textContent=`Não terá fatura em ${mlabel(nx).toLowerCase()}: as compras e parcelas vão para ${mlabel(nx2).toLowerCase()}`;
+      const first=sk?nx2:nx; $('vhint').textContent = nd ? `Fatura de ${mlabel(u).toLowerCase()}: vence ${pad2(Math.min(od,lastDay(u)))}/${u.slice(5,7)}`+(sk?` · ${mlabel(nx).toLowerCase()}: sem fatura`:'')+` · ${mlabel(first).toLowerCase()}: vence ${pad2(Math.min(nd,lastDay(first)))}/${first.slice(5,7)}, e depois sempre dia ${nd}.` : 'Informe o novo dia.'; };
+    $('vopen').onclick=()=>{ $('vbox').hidden=!$('vbox').hidden; vinfo(); };
+    ['vnew','vold','vuntil','vskip'].forEach(id=>{ $(id).addEventListener('input',vinfo); $(id).addEventListener('change',vinfo); });
+    $('vsave').onclick=()=>{ const nd=parseInt($('vnew').value)||0, od=parseInt($('vold').value)||cardDue(name), u=$('vuntil').value||month;
+      if(!(nd>=1&&nd<=31)){ toast('Informe o novo dia do vencimento'); return; }
+      const cur=db.cardInfo[name]||{}, hist=(cur.hist||[]).filter(h=>h.until!==u), skip=(cur.skip||[]).filter(k=>k!==madd(u,1));
+      hist.push({until:u,due:od}); if($('vskip').checked) skip.push(madd(u,1));
+      db.cardInfo[name]={...cur,due:nd,hist,skip}; putConfig(); toast('Vencimento alterado para o dia '+nd); close(); render(); };
+    if($('vundo')) $('vundo').onclick=()=>{ if(!confirm('Desfazer a mudança de vencimento? O cartão volta a ter um dia só e todos os meses com fatura.')) return;
+      const cur=db.cardInfo[name]||{}, h=(cur.hist||[]).slice().sort((a,b)=>a.until.localeCompare(b.until))[0];
+      db.cardInfo[name]={...cur,due:h?h.due:cur.due,hist:[],skip:[]}; putConfig(); toast('Mudança desfeita'); close(); render(); };
     $('cancel').onclick=close;
     $('ok').onclick=()=>{ const p={}; PIDS().forEach(w=>{ const v=$('pay_'+w).value.split('|'); if(v[0]) p[w]={pd:v[0],off:+v[1]}; });
-      db.cardInfo[name]={due:Math.max(1,Math.min(31,parseInt($('due').value)||10)),pay:p,limit:num($('limit').value)||0,bank:$('cbank').value||null}; putConfig(); close(); render(); };
+      db.cardInfo[name]={...(db.cardInfo[name]||{}),due:Math.max(1,Math.min(31,parseInt($('due').value)||10)),pay:p,limit:num($('limit').value)||0,bank:$('cbank').value||null}; putConfig(); close(); render(); };
   });
 }
 
@@ -1702,7 +1739,7 @@ function payFatura(D,card,who){
       ov.querySelector('#undo').onclick=()=>{ if(o&&o.pid){ const i=db.purchases.findIndex(p=>p.id===o.pid); if(i>=0) db.purchases.splice(i,1); delItem('purchases',o.pid); }
         delete db.cardPaid[k]; setCardPaid(k,null); close(); render(); toast('Pagamento desfeito'); }; });
     return; }
-  const nowL=nowStamp().slice(0,16), next=madd(D,1);
+  const nowL=nowStamp().slice(0,16), next=nextCardMonth(card,D);
   openSheet(`${head}
     <label class="f" style="margin-top:12px">Como você pagou?</label>
     <div class="pick" data-pick="mode" id="mode" style="flex-wrap:wrap">
